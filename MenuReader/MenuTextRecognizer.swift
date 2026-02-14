@@ -41,7 +41,7 @@ final class MenuTextRecognizer {
                     for obs in results {
                         guard let str = obs.topCandidates(1).first?.string,
                               let zar = extractPrice(str), zar > 0 else { continue }
-                        detected.append(DetectedPrice(zar: zar, boundingBox: obs.boundingBox))
+                        detected.append(DetectedPrice(zar: zar, boundingBox: obs.boundingBox, sourceText: str))
                     }
                     let limited = Array(detected.prefix(maxCount))
                     continuation.resume(returning: limited)

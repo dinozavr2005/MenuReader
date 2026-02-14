@@ -6,26 +6,50 @@
 //
 
 import UIKit
+import SwiftUI
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
 
+    /// Держит hosting controller моста SwiftUI для Apple Translation.
+    private var translationHostingController: UIViewController?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let _ = (scene as? UIWindowScene) else { return }
         injectViewModel()
     }
 
-    /// Инжектирует PriceViewModel в корневой ViewController (из storyboard).
+    /// Инжектирует PriceViewModel и сервис перевода (Apple Translation).
     private func injectViewModel() {
         guard let root = window?.rootViewController else { return }
-        if let vc = root as? ViewController {
-            vc.viewModel = PriceViewModel.shared
+        let vc: ViewController?
+        if let r = root as? ViewController {
+            vc = r
         } else if let nav = root as? UINavigationController,
-                  let vc = nav.viewControllers.first as? ViewController {
-            vc.viewModel = PriceViewModel.shared
+                  let r = nav.viewControllers.first as? ViewController {
+            vc = r
+        } else {
+            vc = nil
         }
+        guard let vc = vc else { return }
+
+        vc.viewModel = PriceViewModel.shared
+
+        let holder = AppleTranslationSessionHolder()
+        let bridgeView = TranslationSessionBridgeView(holder: holder)
+        let hosting = UIHostingController(rootView: bridgeView)
+        hosting.view.backgroundColor = .clear
+        hosting.view.alpha = 0.01
+        hosting.view.isUserInteractionEnabled = false
+        hosting.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        vc.addChild(hosting)
+        vc.view.insertSubview(hosting.view, at: 0)
+        hosting.didMove(toParent: vc)
+        translationHostingController = hosting
+        let translationService = AppleTranslationService(holder: holder)
+        holder.onSessionReady = { translationService.warmUpInBackground() }
+        vc.translationService = translationService
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {

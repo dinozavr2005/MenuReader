@@ -11,7 +11,7 @@ enum AppConstants {
         /// Максимум подписей цен на одном фото.
         static let maxPriceLabels = 20
         /// Отступ рамки зоны съёмки от боковых краёв экрана (pt).
-        static let frameInset: CGFloat = 40
+        static let frameInset: CGFloat = 20
         /// Отступ рамки зоны съёмки сверху (pt) — расстояние от верха до квадратика.
         static let frameTopInset: CGFloat = 80
     }
