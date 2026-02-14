@@ -23,8 +23,9 @@ private enum DisplayMode: Int {
 
 class ViewController: UIViewController {
 
-    private let cameraManager = CameraManager()
-    private let textRecognizer = MenuTextRecognizer()
+    /// Инжектируются из SceneDelegate (CameraManager, MenuTextRecognizer).
+    var cameraManager: CameraManaging?
+    var textRecognizer: TextRecognizing?
 
     /// Превью камеры (видно до съёмки).
     private let previewContainer = UIView()
@@ -54,8 +55,8 @@ class ViewController: UIViewController {
     private var resultPriceLabels: [UILabel] = []
 
     /// ViewModel и сервис перевода инжектируются из SceneDelegate.
-    var viewModel: PriceViewModelProtocol!
-    var translationService: TranslationServiceProtocol!
+    var viewModel: PriceViewModelProtocol?
+    var translationService: TranslationServiceProtocol?
 
     private let hintLabel: UILabel = {
         let l = UILabel()
@@ -102,20 +103,19 @@ class ViewController: UIViewController {
     }()
 
     /// Индикатор загрузки моделей перевода EN↔RU в правом верхнем углу.
-    private let translationStatusLabel: UILabel = {
+    private let translationStatusIndicator = TranslationStatusIndicator()
+
+    /// Сообщение об ошибке при неудачном распознавании (в resultContainer).
+    private let errorLabel: UILabel = {
         let l = UILabel()
         l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = .systemFont(ofSize: 12, weight: .medium)
+        l.font = .systemFont(ofSize: 16, weight: .medium)
         l.textColor = .white
-        l.textAlignment = .right
-        l.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        l.layer.cornerRadius = 6
-        l.clipsToBounds = true
-        l.numberOfLines = 1
+        l.textAlignment = .center
+        l.numberOfLines = 0
+        l.isHidden = true
         return l
     }()
-
-    private var translationStatusPollingTask: Task<Void, Never>?
 
     /// Режим отображения: только цены или текст + цена. Сохраняется между съёмками.
     private var displayMode: DisplayMode = .textAndPrice {
@@ -150,10 +150,11 @@ class ViewController: UIViewController {
         resultContainer.addSubview(resultOverlayContainer)
         resultContainer.addSubview(retakeButton)
         resultContainer.addSubview(activityIndicator)
+        resultContainer.addSubview(errorLabel)
         view.addSubview(hintLabel)
         view.addSubview(displayModeSegment)
         view.addSubview(captureButton)
-        view.addSubview(translationStatusLabel)
+        view.addSubview(translationStatusIndicator.statusLabel)
 
         NSLayoutConstraint.activate([
             previewContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -178,6 +179,9 @@ class ViewController: UIViewController {
             retakeButton.heightAnchor.constraint(equalToConstant: AppConstants.UI.retakeButtonHeight),
             activityIndicator.centerXAnchor.constraint(equalTo: resultContainer.centerXAnchor),
             activityIndicator.centerYAnchor.constraint(equalTo: resultContainer.centerYAnchor),
+            errorLabel.leadingAnchor.constraint(equalTo: resultContainer.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            errorLabel.trailingAnchor.constraint(equalTo: resultContainer.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            errorLabel.centerYAnchor.constraint(equalTo: resultContainer.centerYAnchor),
             hintLabel.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20),
             hintLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
             hintLabel.bottomAnchor.constraint(equalTo: captureButton.topAnchor, constant: -AppConstants.UI.hintToButtonSpacing),
@@ -190,10 +194,10 @@ class ViewController: UIViewController {
             captureButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -AppConstants.UI.bottomPadding),
             captureButton.widthAnchor.constraint(equalToConstant: AppConstants.UI.captureButtonSize.width),
             captureButton.heightAnchor.constraint(equalToConstant: AppConstants.UI.captureButtonSize.height),
-            translationStatusLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            translationStatusLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            translationStatusLabel.heightAnchor.constraint(equalToConstant: 28),
-            translationStatusLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
+            translationStatusIndicator.statusLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            translationStatusIndicator.statusLabel.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            translationStatusIndicator.statusLabel.heightAnchor.constraint(equalToConstant: 28),
+            translationStatusIndicator.statusLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 90),
         ])
 
         for _ in 0..<AppConstants.Capture.maxPriceLabels {
@@ -202,8 +206,8 @@ class ViewController: UIViewController {
             resultPriceLabels.append(l)
         }
 
-        translationStatusLabel.text = "Перевод: 0%"
-        translationStatusLabel.isHidden = false
+        translationStatusIndicator.statusLabel.text = "Перевод: 0%"
+        translationStatusIndicator.statusLabel.isHidden = false
 
         displayModeSegment.addTarget(self, action: #selector(displayModeChanged), for: .valueChanged)
         captureButton.addTarget(self, action: #selector(captureTapped), for: .touchUpInside)
@@ -211,6 +215,11 @@ class ViewController: UIViewController {
         let tap = UITapGestureRecognizer(target: self, action: #selector(previewTapped(_:)))
         previewContainer.addGestureRecognizer(tap)
         previewContainer.isUserInteractionEnabled = true
+    }
+
+    /// Настраивает камеру после инжекта cameraManager из SceneDelegate.
+    func configureCameraIfNeeded() {
+        guard let cameraManager else { return }
         cameraManager.configure(
             previewContainer: previewContainer,
             onAuthDenied: { [weak self] in self?.showCameraDenied() },
@@ -221,48 +230,12 @@ class ViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        startTranslationStatusPolling()
+        translationStatusIndicator.startPolling()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        translationStatusPollingTask?.cancel()
-        translationStatusPollingTask = nil
-    }
-
-    /// Опрашивает LanguageAvailability и обновляет индикатор в углу. Реального % у API нет — симулируем 0…95%, при .installed показываем 100%.
-    private func startTranslationStatusPolling() {
-        translationStatusPollingTask?.cancel()
-        let en = Locale.Language(identifier: "en")
-        let ru = Locale.Language(identifier: "ru")
-        var simulatedPercent = 0
-        translationStatusPollingTask = Task { [weak self] in
-            guard let self else { return }
-            let availability = LanguageAvailability()
-            while !Task.isCancelled {
-                let status = await availability.status(from: en, to: ru)
-                let done = await MainActor.run { () -> Bool in
-                    if status == .installed {
-                        self.translationStatusLabel.text = "Перевод: 100%"
-                        self.translationStatusPollingTask?.cancel()
-                        self.translationStatusPollingTask = nil
-                        UIView.animate(withDuration: 0.3, delay: 2, options: [], animations: {
-                            self.translationStatusLabel.alpha = 0
-                        }) { _ in
-                            self.translationStatusLabel.isHidden = true
-                        }
-                        return true
-                    }
-                    self.translationStatusLabel.text = "Перевод: \(min(simulatedPercent, 95))%"
-                    self.translationStatusLabel.isHidden = false
-                    self.translationStatusLabel.alpha = 1
-                    simulatedPercent = min(simulatedPercent + 5, 95)
-                    return false
-                }
-                if done { break }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
-        }
+        translationStatusIndicator.stopPolling()
     }
 
     private func makePriceLabel() -> UILabel {
@@ -280,6 +253,7 @@ class ViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        guard let cameraManager else { return }
         cameraManager.updatePreviewFrame(previewContainer.bounds)
         layoutCaptureFrame()
         cameraManager.setVideoOrientation(interfaceOrientation: view.window?.windowScene?.interfaceOrientation)
@@ -311,7 +285,7 @@ class ViewController: UIViewController {
     }
 
     @objc private func captureTapped() {
-        guard cameraManager.isCaptureAvailable else { return }
+        guard let cameraManager, cameraManager.isCaptureAvailable else { return }
         captureButton.isEnabled = false
         cameraManager.capturePhoto { [weak self] result in
             guard let self else { return }
@@ -327,6 +301,7 @@ class ViewController: UIViewController {
 
     @objc private func previewTapped(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
+        guard let cameraManager else { return }
         let pointInView = gesture.location(in: previewContainer)
         guard let normalized = cameraManager.normalizedDevicePoint(
             for: pointInView,
@@ -364,6 +339,7 @@ class ViewController: UIViewController {
     }
 
     @objc private func retakeTapped() {
+        guard let viewModel else { return }
         viewModel.resetOverlayState()
         resultImageView.image = nil
         applyScreenMode(.camera)
@@ -380,6 +356,7 @@ class ViewController: UIViewController {
             hintLabel.isHidden = false
             retakeButton.isHidden = true
             activityIndicator.stopAnimating()
+            errorLabel.isHidden = true
             for label in resultPriceLabels { label.isHidden = true }
         case .result(loading: let loading):
             resultContainer.isHidden = false
@@ -396,48 +373,9 @@ class ViewController: UIViewController {
         }
     }
 
-    /// Запрос курса с таймаутом; при зависании API возвращает nil для всех сумм (показывается «… ₽»).
-    private static func convertZarToRubWithTimeout(
-        viewModel: PriceViewModelProtocol,
-        zarAmounts: [Double],
-        timeoutSeconds: UInt64
-    ) async -> [Double?] {
-        await withTaskGroup(of: [Double?].self) { group in
-            group.addTask {
-                let (_, rubs) = await viewModel.convertZarToRub(zarAmounts: zarAmounts)
-                return rubs
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
-                return [Double?](repeating: nil, count: zarAmounts.count)
-            }
-            let first = await group.next() ?? [Double?](repeating: nil, count: zarAmounts.count)
-            group.cancelAll()
-            return first
-        }
-    }
-
-    /// Переводит тексты с таймаутом; при зависании (например в симуляторе) возвращает исходные тексты.
-    private static func translateWithTimeout(
-        service: TranslationServiceProtocol,
-        texts: [String],
-        timeoutSeconds: UInt64
-    ) async -> [String] {
-        await withTaskGroup(of: [String].self) { group in
-            group.addTask {
-                await service.translate(texts: texts, sourceLanguage: "en", targetLanguage: "ru")
-            }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
-                return texts
-            }
-            let first = await group.next() ?? texts
-            group.cancelAll()
-            return first
-        }
-    }
-
     private func processCapturedImage(_ image: UIImage) {
+        guard let viewModel, let translationService, let textRecognizer else { return }
+
         let imageToShow = ImageGeometry.cropImage(image, toFrame: captureFrameView.frame, inContainerSize: previewContainer.bounds.size)
         resultImageView.image = imageToShow
         applyScreenMode(.result(loading: true))
@@ -447,28 +385,31 @@ class ViewController: UIViewController {
             do {
                 let detected = try await textRecognizer.recognizePrices(
                     in: imageToShow,
-                    extractPrice: { [weak self] text in self?.viewModel.extractZarPrice(from: text) },
+                    extractPrice: { viewModel.extractZarPrice(from: $0) },
                     maxCount: AppConstants.Capture.maxPriceLabels
                 )
                 let zarAmounts = detected.map(\.zar)
-                let rubs = await Self.convertZarToRubWithTimeout(
-                    viewModel: self.viewModel,
-                    zarAmounts: zarAmounts,
-                    timeoutSeconds: 15
-                )
+                let rubs = await AsyncTimeout.run(
+                    timeoutSeconds: AppConstants.Capture.exchangeRateTimeoutSeconds,
+                    defaultValue: [Double?](repeating: nil, count: zarAmounts.count)
+                ) {
+                    let (_, rubs) = await viewModel.convertZarToRub(zarAmounts: zarAmounts)
+                    return rubs
+                }
                 let translations: [String]
                 if self.displayMode == .textAndPrice {
                     let sourceTexts = detected.map(\.sourceText)
-                    translations = await Self.translateWithTimeout(
-                        service: self.translationService,
-                        texts: sourceTexts,
-                        timeoutSeconds: 12
-                    )
+                    translations = await AsyncTimeout.run(
+                        timeoutSeconds: AppConstants.Capture.translationTimeoutSeconds,
+                        defaultValue: sourceTexts
+                    ) {
+                        await translationService.translate(texts: sourceTexts, sourceLanguage: "en", targetLanguage: "ru")
+                    }
                 } else {
                     translations = []
                 }
                 await MainActor.run {
-                    self.showResult(image: imageToShow, detected: detected, rubs: rubs, translations: translations)
+                    self.showResult(image: imageToShow, detected: detected, rubs: rubs, translations: translations, viewModel: viewModel)
                 }
             } catch {
                 await MainActor.run {
@@ -479,8 +420,9 @@ class ViewController: UIViewController {
     }
 
     @MainActor
-    private func showResult(image: UIImage, detected: [DetectedPrice], rubs: [Double?], translations: [String]) {
+    private func showResult(image: UIImage, detected: [DetectedPrice], rubs: [Double?], translations: [String], viewModel: PriceViewModelProtocol) {
         applyScreenMode(.result(loading: false))
+        errorLabel.isHidden = true
 
         resultContainer.layoutIfNeeded()
         let imageSize = image.size
@@ -492,42 +434,94 @@ class ViewController: UIViewController {
         }
         let smoothed = viewModel.computeSmoothedOverlays(items: items, pad: AppConstants.UI.labelPadding)
         let bounds = resultOverlayContainer.bounds
-        let showTextAndPrice = (displayMode == .textAndPrice)
+        let insets = AppConstants.UI.priceLabelContentInsets
         for (i, item) in smoothed.enumerated() {
-            let label = resultPriceLabels[i]
-            label.numberOfLines = showTextAndPrice ? 2 : 1
-            if showTextAndPrice {
-                let displayText = i < translations.count && !translations[i].isEmpty ? translations[i] : detected[i].sourceText
-                if let rub = item.rub {
-                    label.text = "\(displayText)\n\(Int(rub.rounded())) ₽"
-                } else {
-                    label.text = "\(displayText)\n… ₽"
-                }
-            } else {
-                if let rub = item.rub {
-                    label.text = " \(Int(rub.rounded())) ₽ "
-                } else {
-                    label.text = " … ₽ "
-                }
-            }
-            label.sizeToFit()
-            let contentWidth = label.frame.width
-            let contentHeight = label.frame.height
-            var frame = label.frame
-            frame.size.width = contentWidth + 12
-            frame.size.height = contentHeight + 8
-            frame.origin.x = item.origin.x - contentWidth / 2
-            frame.origin.y = item.origin.y - contentHeight / 2
-            if frame.maxX > bounds.width { frame.origin.x = bounds.width - frame.width }
-            if frame.minX < 0 { frame.origin.x = 0 }
-            if frame.maxY > bounds.height { frame.origin.y = bounds.height - frame.height }
-            if frame.minY < 0 { frame.origin.y = 0 }
-            label.frame = frame
-            label.isHidden = false
+            configurePriceLabel(
+                resultPriceLabels[i],
+                item: item,
+                index: i,
+                detected: detected,
+                translations: translations,
+                showTextAndPrice: displayMode == .textAndPrice,
+                containerBounds: bounds,
+                contentInsets: insets
+            )
         }
+    }
+
+    /// Настраивает текст и frame одного лейбла подписи цены.
+    private func configurePriceLabel(
+        _ label: UILabel,
+        item: (zar: Double, rub: Double?, origin: CGPoint),
+        index: Int,
+        detected: [DetectedPrice],
+        translations: [String],
+        showTextAndPrice: Bool,
+        containerBounds: CGRect,
+        contentInsets: (width: CGFloat, height: CGFloat)
+    ) {
+        label.numberOfLines = showTextAndPrice ? 2 : 1
+        if showTextAndPrice {
+            let rawText = index < translations.count && !translations[index].isEmpty ? translations[index] : detected[index].sourceText
+            // Подставляем рубли вместо исходной цены (ZAR), чтобы в подписи была только рублёвая цена
+            let displayText: String
+            if let rub = item.rub {
+                displayText = Self.replaceZarPriceWithRub(in: rawText, zarAmount: item.zar, rubAmount: rub)
+            } else {
+                displayText = Self.replaceZarPriceWithRub(in: rawText, zarAmount: item.zar, rubPlaceholder: "… ₽")
+            }
+            label.text = displayText
+        } else {
+            label.text = item.rub.map { " \(Int($0.rounded())) ₽ " } ?? " … ₽ "
+        }
+        label.sizeToFit()
+        var frame = label.frame
+        frame.size.width = frame.width + contentInsets.width
+        frame.size.height = frame.height + contentInsets.height
+        frame.origin.x = item.origin.x - frame.width / 2
+        frame.origin.y = item.origin.y - frame.height / 2
+        frame.origin.x = min(max(0, frame.origin.x), containerBounds.width - frame.width)
+        frame.origin.y = min(max(0, frame.origin.y), containerBounds.height - frame.height)
+        label.frame = frame
+        label.isHidden = false
     }
 
     private func finishProcessingWithError() {
         applyScreenMode(.result(loading: false))
+        errorLabel.text = "Не удалось распознать цены"
+        errorLabel.isHidden = false
+    }
+
+    /// Заменяет в тексте подстроку с ценой в ZAR на рубли, чтобы в подписи была только рублёвая цена.
+    private static func replaceZarPriceWithRub(in text: String, zarAmount: Double, rubAmount: Double) -> String {
+        replaceZarPriceWithRub(in: text, zarAmount: zarAmount) { "\(Int(rubAmount.rounded())) ₽" }
+    }
+
+    private static func replaceZarPriceWithRub(in text: String, zarAmount: Double, rubPlaceholder: String) -> String {
+        replaceZarPriceWithRub(in: text, zarAmount: zarAmount) { rubPlaceholder }
+    }
+
+    private static func replaceZarPriceWithRub(in text: String, zarAmount: Double, replacement: () -> String) -> String {
+        let nsText = text as NSString
+        // Паттерны: число + опционально R/Р/руб, или R/Р + число. Ищем совпадение числа с zarAmount.
+        let patterns: [(pattern: String, numberGroup: Int)] = [
+            ("(\\d+[.,]?\\d*)\\s*[RРрруб.]*", 1),   // "100 R", "100 Р", "100"
+            ("[RР]\\s*(\\d+[.,]?\\d*)", 1),         // "R 100", "Р 100"
+        ]
+        for (pattern, numberGroup) in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(location: 0, length: nsText.length)
+            let matches = regex.matches(in: text, range: range)
+            // Заменяем с конца, чтобы не задеть число в названии (цена обычно в конце)
+            guard let lastMatch = matches.last else { continue }
+            guard numberGroup < lastMatch.numberOfRanges,
+                  let numRange = Range(lastMatch.range(at: numberGroup), in: text) else { continue }
+            let numStr = String(text[numRange]).replacingOccurrences(of: ",", with: ".")
+            guard let value = Double(numStr), abs(value - zarAmount) < 0.01 else { continue }
+            let fullRange = Range(lastMatch.range, in: text)!
+            return text.replacingCharacters(in: fullRange, with: replacement())
+        }
+        // Не нашли цену в тексте — добавляем рубли в конец
+        return text.trimmingCharacters(in: .whitespaces) + " " + replacement()
     }
 }

@@ -9,7 +9,7 @@ import UIKit
 import Vision
 import ImageIO
 
-final class MenuTextRecognizer {
+final class MenuTextRecognizer: TextRecognizing {
 
     private let visionQueue = DispatchQueue(label: "vision.process")
 

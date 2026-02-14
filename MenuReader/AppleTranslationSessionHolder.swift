@@ -8,8 +8,7 @@
 import Foundation
 import Translation
 
-/// Хранит сессию перевода Apple (iOS 18+). Заполняется из SwiftUI-моста при появлении экрана.
-@available(iOS 18.0, *)
+/// Хранит сессию перевода Apple. Заполняется из SwiftUI-моста при появлении экрана.
 final class AppleTranslationSessionHolder {
 
     /// Сессия перевода; nil до появления SwiftUI-вида с translationTask.

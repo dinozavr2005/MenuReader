@@ -11,7 +11,7 @@ import os
 
 private let logger = Logger(subsystem: "com.oh.1.MenuReader", category: "CameraManager")
 
-final class CameraManager: NSObject {
+final class CameraManager: NSObject, CameraManaging {
 
     private let sessionQueue = DispatchQueue(label: "camera.session")
     private var captureSession: AVCaptureSession?
@@ -66,9 +66,7 @@ final class CameraManager: NSObject {
             self.configureDeviceForSharpPreview(device: device)
             let photoOut = AVCapturePhotoOutput()
             photoOut.isHighResolutionCaptureEnabled = true
-            if #available(iOS 13.0, *) {
-                photoOut.maxPhotoQualityPrioritization = .quality
-            }
+            photoOut.maxPhotoQualityPrioritization = .quality
             guard session.canAddOutput(photoOut) else {
                 DispatchQueue.main.async { onCameraUnavailable() }
                 return

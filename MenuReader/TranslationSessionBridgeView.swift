@@ -9,7 +9,6 @@ import SwiftUI
 import Translation
 
 /// SwiftUI-вид, который при появлении получает TranslationSession (EN→RU) и передаёт её в holder.
-@available(iOS 18.0, *)
 struct TranslationSessionBridgeView: View {
 
     let holder: AppleTranslationSessionHolder

@@ -21,6 +21,15 @@ final class PriceViewModel: PriceViewModelProtocol {
 
     // MARK: - Парсинг цены из текста
 
+    private static let zarPricePatterns: [(name: String, pattern: String)] = [
+        ("R число", "R(\\d+[.,]?\\d*)"),
+        ("число R", "(\\d+[.,]\\d*)\\s*R"),
+        ("ZAR число", "ZAR(\\d+[.,]?\\d*)"),
+        ("число RAND", "(\\d+[.,]?\\d*)\\s*RAND"),
+    ]
+
+    private static let zarFallbackNumberPattern = "\\b(\\d{1,3}([.,]\\d{2})?)\\b"
+
     /// Извлекает цену в ZAR из строки. Логирует исходный текст и результат.
     func extractZarPrice(from text: String) -> Double? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -28,13 +37,7 @@ final class PriceViewModel: PriceViewModelProtocol {
             return nil
         }
 
-        let patterns: [(name: String, pattern: String)] = [
-            ("R число", "R(\\d+[.,]?\\d*)"),
-            ("число R", "(\\d+[.,]\\d*)\\s*R"),
-            ("ZAR число", "ZAR(\\d+[.,]?\\d*)"),
-            ("число RAND", "(\\d+[.,]?\\d*)\\s*RAND"),
-        ]
-        for (name, pattern) in patterns {
+        for (name, pattern) in Self.zarPricePatterns {
             guard let regex = try? NSRegularExpression(pattern: pattern),
                   let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let range = Range(match.range(at: 1), in: text) else { continue }
@@ -44,7 +47,7 @@ final class PriceViewModel: PriceViewModelProtocol {
                 return value
             }
         }
-        if let regex = try? NSRegularExpression(pattern: "\\b(\\d{1,3}([.,]\\d{2})?)\\b") {
+        if let regex = try? NSRegularExpression(pattern: Self.zarFallbackNumberPattern) {
             let nsText = text as NSString
             for m in regex.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
                 guard m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: text) else { continue }

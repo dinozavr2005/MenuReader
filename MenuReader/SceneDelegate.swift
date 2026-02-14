@@ -16,11 +16,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var translationHostingController: UIViewController?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-        guard let _ = (scene as? UIWindowScene) else { return }
-        injectViewModel()
+        guard (scene as? UIWindowScene) != nil else { return }
+        // Инжектим после того, как система установит window и rootViewController (из storyboard)
+        DispatchQueue.main.async { [weak self] in
+            self?.injectViewModel()
+        }
     }
 
-    /// Инжектирует PriceViewModel и сервис перевода (Apple Translation).
+    /// Инжектирует ViewModel, камеру, распознаватель текста и сервис перевода (Apple Translation).
     private func injectViewModel() {
         guard let root = window?.rootViewController else { return }
         let vc: ViewController?
@@ -35,21 +38,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let vc = vc else { return }
 
         vc.viewModel = PriceViewModel.shared
+        vc.cameraManager = CameraManager()
+        vc.textRecognizer = MenuTextRecognizer()
 
-        let holder = AppleTranslationSessionHolder()
-        let bridgeView = TranslationSessionBridgeView(holder: holder)
-        let hosting = UIHostingController(rootView: bridgeView)
-        hosting.view.backgroundColor = .clear
-        hosting.view.alpha = 0.01
-        hosting.view.isUserInteractionEnabled = false
-        hosting.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-        vc.addChild(hosting)
-        vc.view.insertSubview(hosting.view, at: 0)
-        hosting.didMove(toParent: vc)
-        translationHostingController = hosting
-        let translationService = AppleTranslationService(holder: holder)
-        holder.onSessionReady = { translationService.warmUpInBackground() }
+        let (translationService, hosting) = TranslationComposition.injectTranslation(into: vc)
         vc.translationService = translationService
+        translationHostingController = hosting
+
+        vc.configureCameraIfNeeded()
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {

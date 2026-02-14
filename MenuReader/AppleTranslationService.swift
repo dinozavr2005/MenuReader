@@ -8,8 +8,7 @@
 import Foundation
 import Translation
 
-/// Сервис перевода на базе Apple Translation framework (iOS 18+). Использует сессию из SwiftUI-моста.
-@available(iOS 18.0, *)
+/// Сервис перевода на базе Apple Translation framework. Использует сессию из SwiftUI-моста.
 final class AppleTranslationService: TranslationServiceProtocol, @unchecked Sendable {
 
     private let holder: AppleTranslationSessionHolder
