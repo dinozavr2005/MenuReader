@@ -12,7 +12,7 @@ actor ExchangeRateService {
     private let url = URL(string: "https://open.er-api.com/v6/latest/ZAR")!
     private var cachedRate: Double?
     private var cacheDate: Date?
-    private let cacheValidity: TimeInterval = 3600 // 1 час
+    private let cacheValidity: TimeInterval = 10800 // 3 часа
 
     private init() {}
 
